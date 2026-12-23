@@ -4,11 +4,13 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ClipData;
+import android.content.ComponentName;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -95,7 +97,7 @@ import java.util.Set;
 import java.util.Base64;
 
 /**
- * Arquivos da Raposa — v0.11 (raiz + escopo + organizar + ponte + quarentena).
+ * Arquivos da Raposa — v0.12 (raiz + escopo + organizar + ponte + quarentena).
  *
  * Por que mudou: o seletor oficial (SAF) da v0.1 bloqueia justamente a
  * raiz do armazenamento e a pasta Download (Android 11+). Então agora o
@@ -155,8 +157,14 @@ import java.util.Base64;
  * v0.9: pastas vazias. Remoção passa pela revisão (regra do Lucas):
  * a proposta da ponte ganha a ação "pasta-vazia" e o Revisar ganha
  * o farejador local "Pastas vazias", os dois com caixinhas. Só sai
- * pasta vazia de verdade (nenhum arquivo na subárvore), nunca pasta
- * de topo do escopo, e o desfazer recria a estrutura removida.
+ * pasta vazia de verdade (nenhum arquivo na subárvore), e o desfazer
+ * recria a estrutura removida.
+ *
+ * v0.14: pasta de topo não-sistema vazia também sai por proposta
+ * (RetroArch, citra-emu — pedido do Lucas); pasta do sistema nunca.
+ * Remover topo tira a pasta do escopo salvo, desfazer devolve os
+ * dois. Oculto desconhecido dentro bloqueia nomeado no erro;
+ * marcador de resíduo (.nomedia/.gitkeep/.keep) sai junto.
  *
  * v0.10: visualizador principal. Intent filter ACTION_VIEW faz o app
  * aparecer no "abrir com" de PDF/texto/Markdown/HTML/imagem/áudio/
@@ -431,6 +439,29 @@ public class MainActivity extends Activity {
     }
 
     /** O caminho atual está dentro de uma pasta autorizada? */
+    /**
+     * Pasta de topo removida (v0.14) sai do escopo salvo na hora.
+     * Subpasta não mexe no escopo. Chamar só depois do sucesso.
+     */
+    private synchronized void registrarRemocaoPastaTopo(String relativo) {
+        if (relativo == null || relativo.contains("/")) return;
+        if (escopo.remove(relativo.trim())) salvarEscopo();
+    }
+
+    /** Desfazer remoção de topo: a pasta volta pro escopo salvo. */
+    private synchronized void registrarVoltaPastaTopo(File pasta) {
+        File pai = pasta.getParentFile();
+        if (pai == null) return;
+        try {
+            if (!pai.getCanonicalPath().equals(
+                    raizArmazenamento().getCanonicalPath())) return;
+        } catch (Exception e) {
+            return;
+        }
+        if (PonteProposta.pastaDoSistema(pasta.getName())) return;
+        if (escopo.add(pasta.getName())) salvarEscopo();
+    }
+
     private boolean dentroDoEscopo(File dir) {
         String raiz = raizArmazenamento().getAbsolutePath();
         String caminhoAtual = dir.getAbsolutePath();
@@ -1613,6 +1644,27 @@ public class MainActivity extends Activity {
                     || !Intent.ACTION_VIEW.equals(intent.getAction())) return;
             final Uri uri = intent.getData();
             if (uri == null) return;
+            // Nosso próprio provider voltando pra cá (v0.13): é o
+            // loop do instalador — resolve pro arquivo real do
+            // armazenamento e oferece instalar, sem cópia no cache.
+            if (ApkProvider.AUTORIDADE.equals(uri.getAuthority())) {
+                File alvo = Environment.getExternalStorageDirectory();
+                for (String parte : uri.getPathSegments()) {
+                    alvo = new File(alvo, parte);
+                }
+                if (Instalador.dentroDaRaiz(
+                        Environment.getExternalStorageDirectory(), alvo)
+                        && alvo.isFile()) {
+                    Item it = new Item();
+                    it.arquivo = alvo;
+                    it.nome = alvo.getName();
+                    it.tamanho = alvo.length();
+                    it.modificado = alvo.lastModified();
+                    it.pasta = false;
+                    oferecerInstalar(it);
+                }
+                return;
+            }
             final String mime = intent.getType();
             visDeFora = true;
             new Thread(new Runnable() {
@@ -1995,14 +2047,15 @@ public class MainActivity extends Activity {
             }
             Uri uri;
             File raiz = Environment.getExternalStorageDirectory();
-            if (it.arquivo.getAbsolutePath()
-                    .startsWith(raiz.getAbsolutePath())) {
+            // Canonicalizado dos dois lados (v0.13): /sdcard,
+            // /storage/emulated/0 e /storage/self/primary são o
+            // mesmo lugar; comparar texto cru recusava APK legítimo.
+            if (Instalador.dentroDaRaiz(raiz, it.arquivo)) {
                 uri = ApkProvider.uriPara(it.arquivo);
             } else {
-                // Cópia no cache (veio de outro app): serve pelo
-                // mesmo provider? Não — cache é interno. Nesse
-                // caso o arquivo original já estava em outro app;
-                // orienta abrir de lá ou salvar na Download.
+                // Cópia no cache (veio de outro app): o provider só
+                // serve o armazenamento externo. Orienta salvar na
+                // Download e tocar aqui dentro.
                 Toast.makeText(this,
                         "Pra instalar, salve o .apk na Download e "
                                 + "toque nele aqui dentro.",
@@ -2014,6 +2067,35 @@ public class MainActivity extends Activity {
                     "application/vnd.android.package-archive");
             instalar.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
                     | Intent.FLAG_ACTIVITY_NEW_TASK);
+            // Nunca nós mesmos (v0.13): como o app virou o padrão
+            // pra abrir .apk, o intent sem destino voltava pra cá,
+            // copiava pro cache e caía na recusa acima — o bug do
+            // vídeo do Lucas. Escolhe o instalador do sistema.
+            List<ResolveInfo> achados = getPackageManager()
+                    .queryIntentActivities(instalar,
+                            PackageManager.MATCH_DEFAULT_ONLY);
+            List<String[]> candidatos = new ArrayList<String[]>();
+            for (ResolveInfo info : achados) {
+                if (info.activityInfo != null) {
+                    candidatos.add(new String[]{
+                            info.activityInfo.packageName,
+                            info.activityInfo.name});
+                }
+            }
+            String[] escolhido = Instalador.escolherInstalador(
+                    candidatos, getPackageName());
+            if (escolhido == null) {
+                Toast.makeText(this,
+                        "Não achei o instalador do sistema neste "
+                                + "aparelho. O .apk continua guardado "
+                                + "onde estava.",
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
+            instalar.setComponent(new ComponentName(
+                    escolhido[0], escolhido[1]));
+            grantUriPermission(escolhido[0], uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(instalar);
         } catch (Exception e) {
             Toast.makeText(this,
@@ -2870,7 +2952,8 @@ public class MainActivity extends Activity {
      * Fareja pastas vazias nas subpastas do escopo e monta a lista de
      * revisão (caixinhas, como tudo que remove). Não remove nada:
      * quem remove é o executarProposta, só os marcados, revalidando
-     * o vazio na hora. Pasta de topo do escopo nunca entra.
+     * o vazio na hora. Pasta de topo não-sistema vazia inteira entra
+     * como um item só (v0.14); pasta do sistema nunca.
      */
     private void gerarPropostaPastasVazias() {
         propostas.clear();
@@ -2907,7 +2990,7 @@ public class MainActivity extends Activity {
                         propostaAdapter.notifyDataSetChanged();
                         if (resultado.isEmpty()) {
                             atualizarRevisar("Nenhuma pasta vazia",
-                                    "As subpastas de " + textoEscopo()
+                                    "As pastas de " + textoEscopo()
                                             + " têm arquivo dentro "
                                             + "ou nem existem.");
                         } else {
@@ -3010,8 +3093,12 @@ public class MainActivity extends Activity {
                             m.pastaVazia = true;
                             feitos.add(m);
                         }
-                        if (erro == null) itensFeitos++;
-                        else falhas.add(pr.relativo + " — " + erro);
+                        if (erro == null) {
+                            itensFeitos++;
+                            registrarRemocaoPastaTopo(pr.relativo);
+                        } else {
+                            falhas.add(pr.relativo + " — " + erro);
+                        }
                         continue;
                     }
                     // Trava de escopo de novo, na hora de mexer: a origem
@@ -3198,6 +3285,7 @@ public class MainActivity extends Activity {
                         uma.add(m.origem);
                         if (PonteProposta.recriarPastas(uma) == 1) {
                             pastasRecriadas++;
+                            registrarVoltaPastaTopo(m.origem);
                         } else {
                             restantes.add(0, m);
                         }
@@ -3398,8 +3486,14 @@ public class MainActivity extends Activity {
                             feitos.add(m);
                         }
                     }
-                    if (erro != null) falhas.add(item.de + " — " + erro);
-                    else itensFeitos++;
+                    if (erro != null) {
+                        falhas.add(item.de + " — " + erro);
+                    } else {
+                        itensFeitos++;
+                        if ("pasta-vazia".equals(item.acao)) {
+                            registrarRemocaoPastaTopo(item.de);
+                        }
+                    }
                 }
                 if (!feitos.isEmpty()) registrarMovimentos(feitos);
                 final int totalFeitos = itensFeitos;

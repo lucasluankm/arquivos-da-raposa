@@ -30,8 +30,10 @@ import java.util.Set;
  * Não existe ação de apagar arquivo: quarentena é o máximo que a
  * ponte pede pra arquivo. Pasta VAZIA de verdade (nenhum arquivo em
  * toda a subárvore) pode ser removida — mas só por proposta
- * revisável, nunca direto, nunca pasta de topo do escopo, e o
- * desfazer recria a estrutura (v0.9, aprovado pelo Lucas).
+ * revisável, nunca direto, e o desfazer recria a estrutura (v0.9,
+ * aprovado pelo Lucas). v0.14: pasta de TOPO do escopo também pode
+ * (RetroArch, citra-emu), desde que não seja pasta do sistema; ao
+ * remover, ela sai do escopo salvo, e o desfazer devolve os dois.
  *
  * v0.7 (regra nova do Lucas): mover/renomear a Ahri faz DIRETO
  * (POST /mover), sem revisão — mas só com a chavinha dos Ajustes
@@ -255,9 +257,44 @@ public final class PonteProposta {
     // ------------------------------------------- pasta vazia (v0.9)
     // Remover pasta só se ela estiver vazia DE VERDADE: nenhum arquivo
     // em toda a subárvore. Subpastas vazias dentro podem ir junto.
-    // Nunca pasta de topo do escopo (Download, DCIM, RetroArch em si —
-    // só subpastas), nunca oculta/quarentena (o resolver e o segmento
-    // oculto já barram), nunca com arquivo dentro.
+    // v0.14: pasta de topo do escopo pode (RetroArch, citra-emu),
+    // menos pasta do sistema, que nunca sai por proposta. Oculta e
+    // quarentena já são barradas pelo resolver/segmento oculto.
+
+    /** Pastas do Android: protegidas, nunca removíveis por proposta. */
+    static final String[] PASTAS_SISTEMA = {
+            "Android", "DCIM", "Pictures", "Movies", "Music",
+            "Download", "Documents", "Alarms", "Notifications",
+            "Ringtones", "Recordings", "Books"};
+
+    /**
+     * Marcadores vazios que emulador/app deixa pra trás: resíduo
+     * conhecido, removível junto com a pasta (o desfazer recria as
+     * pastas, não os marcadores). Qualquer outro arquivo — oculto ou
+     * não — bloqueia e é nomeado no erro.
+     */
+    static final String[] MARCADORES_RESIDUO = {
+            ".nomedia", ".gitkeep", ".keep"};
+
+    /** É pasta do sistema (protegida)? Comparação sem caixa. */
+    public static boolean pastaDoSistema(String nomeTopo) {
+        if (nomeTopo == null) return true;
+        for (String sistema : PASTAS_SISTEMA) {
+            if (sistema.equalsIgnoreCase(nomeTopo.trim())) return true;
+        }
+        return false;
+    }
+
+    static boolean marcadorResiduo(File arquivo) {
+        if (!arquivo.isFile()
+                || java.nio.file.Files.isSymbolicLink(arquivo.toPath())) {
+            return false;
+        }
+        for (String marcador : MARCADORES_RESIDUO) {
+            if (marcador.equals(arquivo.getName())) return true;
+        }
+        return false;
+    }
 
     /** Valida o alvo de um item pasta-vazia já resolvido no escopo. */
     static String validarPastaVazia(File pasta, File raiz, String de) {
@@ -267,40 +304,86 @@ public final class PonteProposta {
         try {
             String raizCanon = raiz.getCanonicalPath();
             String alvoCanon = pasta.getCanonicalPath();
+            if (!alvoCanon.startsWith(raizCanon + File.separator)) {
+                return "pasta fora da raiz: " + de;
+            }
             String dentro = alvoCanon.substring(raizCanon.length() + 1);
-            // Um segmento só = pasta de topo do escopo: intocável,
-            // mesmo vazia. Só subpasta entra.
-            if (!dentro.contains(File.separator)) {
-                return "pasta de topo do escopo não se remove: " + de;
+            // Um segmento só = pasta de topo do escopo. v0.14: pode,
+            // desde que não seja pasta do sistema (essas o Android
+            // recria e são intocáveis por proposta).
+            if (!dentro.contains(File.separator)
+                    && pastaDoSistema(dentro)) {
+                return "pasta do sistema não se remove por proposta: "
+                        + de;
             }
         } catch (IOException e) {
             return "não consegui resolver a pasta: " + de;
         }
-        if (!pastaSemArquivos(pasta)) {
-            return "pasta não está vazia (tem arquivo dentro): " + de;
+        List<String> bloqueios = new ArrayList<String>();
+        coletarBloqueios(pasta, de, bloqueios);
+        if (!bloqueios.isEmpty()) {
+            StringBuilder msg = new StringBuilder(
+                    "pasta não está vazia (" + bloqueios.size()
+                    + " arquivo(s) dentro: ");
+            int mostrar = Math.min(bloqueios.size(), 5);
+            for (int i = 0; i < mostrar; i++) {
+                if (i > 0) msg.append(", ");
+                msg.append(bloqueios.get(i));
+            }
+            if (bloqueios.size() > mostrar) {
+                msg.append(", e mais ")
+                        .append(bloqueios.size() - mostrar);
+            }
+            return msg.append("): ").append(de).toString();
         }
         return null;
     }
 
     /**
-     * True se não há NENHUM arquivo em toda a subárvore — só pastas
-     * vazias. Link simbólico conta como conteúdo (não mexe), e pasta
-     * ilegível conta como não-vazia: na dúvida, não remove.
+     * Junta o que impede a remoção, com caminho relativo (só o nome,
+     * nunca o conteúdo): arquivo visível, arquivo/pasta oculta
+     * desconhecida e link simbólico. Marcador de resíduo conhecido
+     * (.nomedia/.gitkeep/.keep) não bloqueia. Pasta ilegível bloqueia
+     * nomeada: na dúvida, não remove.
      */
-    public static boolean pastaSemArquivos(File pasta) {
+    static void coletarBloqueios(File pasta, String relativo,
+                                 List<String> bloqueios) {
         File[] filhos = pasta.listFiles();
-        if (filhos == null) return false;
-        for (File filho : filhos) {
-            if (java.nio.file.Files.isSymbolicLink(filho.toPath())) {
-                return false;
+        if (filhos == null) {
+            bloqueios.add(relativo + "/ (ilegível)");
+            return;
+        }
+        java.util.Arrays.sort(filhos, new java.util.Comparator<File>() {
+            @Override public int compare(File a, File b) {
+                return a.getName().compareToIgnoreCase(b.getName());
             }
-            if (filho.isDirectory()) {
-                if (!pastaSemArquivos(filho)) return false;
-            } else {
-                return false; // arquivo (ou qualquer outra coisa)
+        });
+        for (File filho : filhos) {
+            String rel = relativo + "/" + filho.getName();
+            if (java.nio.file.Files.isSymbolicLink(filho.toPath())) {
+                bloqueios.add(rel);
+            } else if (filho.isDirectory()) {
+                if (filho.getName().startsWith(".")) {
+                    // Pasta oculta desconhecida: nomeia e não desce —
+                    // o que tem dentro dela não é da nossa conta.
+                    bloqueios.add(rel + "/");
+                } else {
+                    coletarBloqueios(filho, rel, bloqueios);
+                }
+            } else if (!marcadorResiduo(filho)) {
+                bloqueios.add(rel);
             }
         }
-        return true;
+    }
+
+    /**
+     * True se não há nenhum arquivo de verdade em toda a subárvore —
+     * só pastas vazias e marcadores de resíduo conhecidos.
+     */
+    public static boolean pastaSemArquivos(File pasta) {
+        List<String> bloqueios = new ArrayList<String>();
+        coletarBloqueios(pasta, pasta.getName(), bloqueios);
+        return bloqueios.isEmpty();
     }
 
     /** A pasta e todas as subpastas dela, da mais funda pra de fora. */
@@ -323,8 +406,10 @@ public final class PonteProposta {
     /**
      * Remove a pasta vazia do item, REVALIDANDO na hora: se ela ganhou
      * um arquivo entre a proposta e o sim do Lucas, falha sem apagar
-     * nada. As pastas efetivamente removidas voltam em {@code removidas}
-     * (pra registrar no histórico e o desfazer recriar a estrutura).
+     * nada. Marcadores de resíduo saem junto. As pastas efetivamente
+     * removidas voltam em {@code removidas} (pra registrar no
+     * histórico e o desfazer recriar a estrutura). Removendo pasta de
+     * topo, ela sai do {@code escopo} recebido — quem chama persiste.
      * Null = deu certo; senão o motivo curto.
      */
     public static String removerPastaVazia(Item item, File raiz,
@@ -340,18 +425,33 @@ public final class PonteProposta {
         }
         if (pasta == null) return "origem fora do escopo: " + item.de;
         for (File alvo : coletarPastas(pasta)) {
-            // Última trava, pasta a pasta: só apaga se estiver vazia
-            // naquele instante (File.delete já recusaria com conteúdo,
-            // mas a gente nem tenta).
-            String[] dentro = alvo.list();
-            if (dentro == null || dentro.length > 0) {
+            // Última trava, pasta a pasta: só sai marcador de resíduo
+            // conhecido; qualquer outra coisa que apareceu no meio
+            // do caminho para tudo (o que já saiu era vazio).
+            File[] dentro = alvo.listFiles();
+            if (dentro == null) {
                 return "pasta ganhou conteúdo, não removi: " + item.de;
+            }
+            for (File filho : dentro) {
+                if (marcadorResiduo(filho)) {
+                    if (!filho.delete()) {
+                        return "não consegui remover o marcador "
+                                + filho.getName() + " em " + item.de;
+                    }
+                } else {
+                    return "pasta ganhou conteúdo, não removi: "
+                            + item.de;
+                }
             }
             if (!alvo.delete()) {
                 return "não consegui remover a pasta: " + item.de;
             }
             removidas.add(alvo);
         }
+        // Pasta de topo removida sai do escopo: não faz sentido a
+        // Ahri continuar autorizada numa pasta que não existe mais.
+        String de = item.de.trim();
+        if (!de.contains("/")) escopo.remove(de);
         return null;
     }
 
@@ -369,11 +469,12 @@ public final class PonteProposta {
     }
 
     /**
-     * Fareja pastas vazias nas subpastas do escopo (pro botão local
-     * "Pastas vazias" do Revisar). Devolve caminhos relativos das
-     * pastas vazias "de fora" — se a mãe está vazia inteira, só ela
-     * entra na lista, as filhas vão junto na remoção. Pasta de topo
-     * do escopo nunca entra; oculta e link simbólico também não.
+     * Fareja pastas vazias no escopo (pro botão local "Pastas vazias"
+     * do Revisar). Devolve caminhos relativos das pastas vazias "de
+     * fora" — se a mãe está vazia inteira, só ela entra na lista, as
+     * filhas vão junto na remoção. v0.14: pasta de topo não-sistema
+     * vazia inteira também entra (RetroArch, citra-emu); pasta do
+     * sistema, oculta e link simbólico nunca.
      */
     public static List<String> encontrarPastasVazias(File raiz,
                                                      Set<String> escopo) {
@@ -382,7 +483,14 @@ public final class PonteProposta {
         java.util.Collections.sort(nomes, String.CASE_INSENSITIVE_ORDER);
         for (String nome : nomes) {
             File topo = new File(raiz, nome);
-            if (!topo.isDirectory()) continue;
+            if (!topo.isDirectory()
+                    || java.nio.file.Files.isSymbolicLink(topo.toPath())) {
+                continue;
+            }
+            if (!pastaDoSistema(nome) && pastaSemArquivos(topo)) {
+                achadas.add(nome);
+                continue; // casca inteira: um item só
+            }
             File[] filhos = topo.listFiles();
             if (filhos == null) continue;
             for (File filho : filhos) {

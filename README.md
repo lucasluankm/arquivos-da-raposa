@@ -8,7 +8,97 @@ brancas, máscara oficial, cartões de vidro).
 Este README explica os conceitos de cada fatia, porque a ideia é aprender
 junto, não só usar.
 
-## v0.11 — aviso de atualização pelo GitHub (esta)
+## v0.14 — apagar a casca inteira (esta)
+
+Pedido do Lucas: apagar as pastas **RetroArch** e **citra-emu**
+inteiras. As duas viraram casca — citra-emu vazia na raiz, RetroArch
+só com subpastas vazias de emulador. Mas a regra da v0.9 recusava
+pasta de topo do escopo, então a casca nunca saía.
+
+O que mudou, sem afrouxar a regra de verdade:
+
+- **Topo não-sistema pode sair** por proposta revisada, igual a
+  qualquer pasta vazia: Revisar mostra "Pasta vazia: RetroArch →
+  Remover", com caixinha, e o lote direto continua recusando.
+- **Pasta do sistema nunca**: Android, DCIM, Pictures, Movies,
+  Music, Download, Documents, Alarms, Notifications, Ringtones,
+  Recordings e Books são protegidas — o Android recria a maioria
+  mesmo, e nenhuma proposta remove uma delas. Oculta e quarentena
+  continuam fora, como sempre.
+- **Escopo acompanha**: removendo uma pasta de topo, ela sai do
+  escopo autorizado salvo na hora (não faz sentido autorizar pasta
+  que não existe). Desfazer recria a estrutura **e** devolve a pasta
+  ao escopo.
+- **Oculto tem nome no erro**: a checagem de "vazia" enxerga arquivo
+  oculto que a ponte nem lista. Se algo bloqueia, o erro diz quantos
+  e quais são (caminho relativo, só o nome, nunca o conteúdo) — aí
+  Lucas e Ahri decidem com informação, não no escuro.
+- **Marcador de resíduo sai junto**: `.nomedia`, `.gitkeep` e
+  `.keep` são marcadores vazios que emulador/app deixa pra trás;
+  eles não bloqueiam e são removidos com a pasta. O desfazer recria
+  as pastas, não os marcadores. Qualquer outro oculto — arquivo ou
+  pasta — bloqueia nomeado, sem descer dentro dele.
+
+O farejador local "Pastas vazias" do Revisar também passou a listar
+a casca de topo não-sistema como um item só.
+
+## v0.13 — o instalador que chamava a si mesmo
+
+Bug real, filmado pelo Lucas: ele tocou num `.apk` dentro da Download,
+no próprio app, tocou **Instalar** — e o app respondeu "Pra instalar,
+salve o .apk na Download e toque nele aqui dentro", a recusa feita pra
+cópia vinda de outro app. O diálogo de instalar até apareceu duas
+vezes no vídeo, e aí mora a causa: desde a v0.10 o Arquivos da Raposa
+aparece no "abrir com" de `.apk` e virou o padrão. Ao tocar Instalar,
+o intent de instalação — sem destino nomeado — voltava pra ele mesmo,
+que copiava o arquivo pro cache interno (o caminho de "veio de fora")
+e aí recusava a própria cópia. Um loop educado, mas loop.
+
+A correção, em `Instalador.java` (lógica pura, testável na JVM):
+
+- **Nunca nós mesmos**: antes de chamar, o app pergunta ao Android
+  quem sabe instalar e escolhe o instalador do sistema, excluindo o
+  próprio pacote. Se não houver nenhum, mensagem calma e específica.
+- **Caminho canonicalizado dos dois lados**: `/sdcard`,
+  `/storage/emulated/0` e `/storage/self/primary` são o mesmo lugar;
+  comparar texto cru erra. A checagem de "dentro do armazenamento"
+  agora resolve symlink e `..` antes de comparar, com fronteira de
+  pasta (pasta irmã com prefixo igual não passa).
+- **Trava no loop**: se um intent com a nossa própria autoridade de
+  provider chegar de volta, ele resolve pro arquivo real e oferece
+  instalar, sem cópia no cache.
+
+A proteção continua igual: provider só serve dentro do armazenamento
+externo, só leitura, permissão temporária só pro instalador escolhido,
+e quem confirma a instalação é o sistema e o Lucas.
+
+Teste no celular: tocar num `.apk` na Download aqui dentro → Instalar
+→ tem que abrir o instalador do sistema, uma vez só.
+
+## v0.12 — ícone novo, escolhido pelo Lucas
+
+O ícone antigo era idêntico ao de outro app nosso. O Lucas escolheu
+entre três opções a **raposinha branca espiando por cima da pasta
+âmbar**, caudas em volta, fundo azul-noite estrelado — arquivos e
+raposa num desenho só.
+
+Como o ícone entra no Android:
+
+- `res/mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher.png` —
+  a arte nos tamanhos clássicos (48 a 192 px), a 86% sobre o
+  azul-noite da própria arte, com margem pra recorte.
+- `res/mipmap-anydpi-v26/ic_launcher{,_round}.xml` — o **ícone
+  adaptativo**: fundo azul-noite (`#001D4C`, amostrado da arte) +
+  frente com a raposinha a 72% no centro
+  (`res/drawable-nodpi/ic_launcher_foreground.png`), longe das
+  bordas que o recorte redondo/quadrado do launcher pode cortar.
+- Os cantos brancos da imagem gerada foram preenchidos com o
+  azul-noite, pra não aparecer moldura branca no recorte.
+
+Nada além do ícone mudou: mesmo package, mesma chave, mesmas
+permissões — instala por cima preservando tudo.
+
+## v0.11 — aviso de atualização pelo GitHub
 
 O código mora agora num repositório público:
 <https://github.com/lucasluankm/arquivos-da-raposa>. Chave de
@@ -737,7 +827,8 @@ cima sem perder dados.
   (Markdown, CSV, docx mínimo, zip, limite de texto).
 - `res/drawable-nodpi/` — `fundo_caudas.webp` (fundo aprovado) e
   `mascara.png` (máscara oficial).
-- `res/mipmap-xxxhdpi/ic_launcher.png` — ícone: máscara sobre as caudas.
+- `res/mipmap-*/ic_launcher.png` + `res/mipmap-anydpi-v26/` — ícone
+  adaptativo da v0.12: raposinha espiando sobre a pasta âmbar.
 
 ## Histórico
 

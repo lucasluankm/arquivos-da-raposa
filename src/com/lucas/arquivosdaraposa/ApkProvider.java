@@ -33,8 +33,17 @@ public class ApkProvider extends ContentProvider {
     /** Uri content:// pra um arquivo do armazenamento externo. */
     public static Uri uriPara(File arquivo) {
         File raiz = Environment.getExternalStorageDirectory();
-        String caminho = arquivo.getAbsolutePath();
-        String raizCaminho = raiz.getAbsolutePath();
+        // Canonicalizado dos dois lados (v0.13): o relativo sai do
+        // caminho real, não da forma /sdcard que veio no toque.
+        String caminho;
+        String raizCaminho;
+        try {
+            caminho = arquivo.getCanonicalPath();
+            raizCaminho = raiz.getCanonicalPath();
+        } catch (Exception e) {
+            caminho = arquivo.getAbsolutePath();
+            raizCaminho = raiz.getAbsolutePath();
+        }
         String relativo = caminho.startsWith(raizCaminho)
                 ? caminho.substring(raizCaminho.length()) : caminho;
         Uri.Builder b = new Uri.Builder()

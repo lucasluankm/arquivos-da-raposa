@@ -342,8 +342,8 @@ public class PonteTeste {
         confere(PonteProposta.analisar(
                 "{\"itens\":[{\"acao\":\"pasta-vazia\",\"de\":\"Download\"}]}",
                 raiz, escopo, erros) == null
-                && erros.toString().contains("topo do escopo"),
-                "pasta de topo do escopo nunca remove");
+                && erros.toString().contains("pasta do sistema"),
+                "pasta do sistema (Download) nunca remove");
         erros.clear();
         confere(PonteProposta.analisar(
                 "{\"itens\":[{\"acao\":\"pasta-vazia\","
@@ -386,6 +386,81 @@ public class PonteTeste {
                 && !farejadas.contains("Download")
                 && !farejadas.contains("Download/ComArquivo"),
                 "farejador lista vazia de fora, sem topo nem com arquivo");
+
+        // ---- v0.14: topo não-sistema, ocultos e escopo ----
+        new File(raiz, "citra-emu").mkdirs();
+        new File(raiz, "RetroArch/saves/Azahar/Azahar").mkdirs();
+        new File(raiz, "RetroArch/saves/PPSSPP/PSP").mkdirs();
+        Files.write(new File(raiz, "RetroArch/saves/.nomedia").toPath(),
+                new byte[0]);
+        Files.write(new File(raiz, "RetroArch/.gitkeep").toPath(),
+                new byte[0]);
+        Set<String> escopoTopo = new HashSet<String>(Arrays.asList(
+                "Download", "RetroArch", "citra-emu", "DCIM"));
+        erros.clear();
+        PonteProposta.Proposta propTopo = PonteProposta.analisar(
+                "{\"titulo\":\"Cascas\",\"itens\":["
+                + "{\"acao\":\"pasta-vazia\",\"de\":\"RetroArch\"},"
+                + "{\"acao\":\"pasta-vazia\",\"de\":\"citra-emu\"}]}",
+                raiz, escopoTopo, erros);
+        confere(propTopo != null && erros.isEmpty()
+                && propTopo.itens.size() == 2,
+                "topo não-sistema vazio aceita (RetroArch c/ marcador, citra-emu)");
+        erros.clear();
+        confere(PonteProposta.analisar(
+                "{\"itens\":[{\"acao\":\"pasta-vazia\",\"de\":\"DCIM\"}]}",
+                raiz, escopoTopo, erros) == null
+                && erros.toString().contains("pasta do sistema"),
+                "topo protegido (DCIM) recusa mesmo vazio");
+        confere(PonteProposta.pastaDoSistema("download")
+                && PonteProposta.pastaDoSistema("Android")
+                && !PonteProposta.pastaDoSistema("RetroArch"),
+                "lista de sistema sem caixa, RetroArch fora dela");
+        // Oculto desconhecido bloqueia nomeado; marcador não.
+        Files.write(new File(raiz,
+                "RetroArch/saves/PPSSPP/PSP/.segredo").toPath(),
+                "x".getBytes(StandardCharsets.UTF_8));
+        erros.clear();
+        confere(PonteProposta.analisar(
+                "{\"itens\":[{\"acao\":\"pasta-vazia\","
+                + "\"de\":\"RetroArch\"}]}",
+                raiz, escopoTopo, erros) == null
+                && erros.toString().contains("1 arquivo(s)")
+                && erros.toString().contains(
+                        "RetroArch/saves/PPSSPP/PSP/.segredo")
+                && !erros.toString().contains(".nomedia"),
+                "oculto desconhecido bloqueia nomeado, marcador não conta");
+        new File(raiz, "RetroArch/saves/PPSSPP/PSP/.segredo").delete();
+        // Farejador lista a casca de topo como um item só.
+        List<String> farejadasTopo = PonteProposta.encontrarPastasVazias(
+                raiz, escopoTopo);
+        confere(farejadasTopo.contains("RetroArch")
+                && farejadasTopo.contains("citra-emu")
+                && !farejadasTopo.contains("DCIM")
+                && !farejadasTopo.contains("RetroArch/saves"),
+                "farejador lista casca de topo, sem sistema nem filha");
+        // Execução remove topo + marcadores e tira do escopo.
+        List<File> removidasTopo = new ArrayList<File>();
+        String erroTopo = PonteProposta.removerPastaVazia(
+                propTopo.itens.get(0), raiz, escopoTopo, removidasTopo);
+        confere(erroTopo == null
+                && !new File(raiz, "RetroArch").exists()
+                && !escopoTopo.contains("RetroArch")
+                && escopoTopo.contains("citra-emu"),
+                "remover topo apaga marcadores junto e sai do escopo");
+        confere(PonteProposta.recriarPastas(removidasTopo)
+                        == removidasTopo.size()
+                && new File(raiz, "RetroArch/saves/PPSSPP/PSP")
+                        .isDirectory(),
+                "desfazer recria a estrutura do topo removido");
+        // Direto continua recusando pasta-vazia, mesmo de topo.
+        erros.clear();
+        confere(PonteProposta.analisarMoverDireto(
+                "{\"itens\":[{\"acao\":\"pasta-vazia\","
+                + "\"de\":\"citra-emu\"}]}",
+                raiz, escopoTopo, erros) == null
+                && erros.toString().contains("revisão"),
+                "pasta-vazia de topo no lote direto recusa");
 
         // Servidor de verdade: /ping assinado via 127.0.0.1 responde 200.
         final File raizTeste = raiz;

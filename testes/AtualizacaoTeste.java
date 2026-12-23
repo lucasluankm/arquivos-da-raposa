@@ -32,7 +32,7 @@ public class AtualizacaoTeste {
         confere("sem atualização na própria versão",
                 !Atualizacao.temAtualizacao("v" + Atualizacao.VERSAO_ATUAL));
         confere("com atualização na próxima",
-                Atualizacao.temAtualizacao("v0.12"));
+                Atualizacao.temAtualizacao("v0.99"));
         confere("tag nula não atualiza",
                 !Atualizacao.temAtualizacao(null));
 
