@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v0.5 (ponte local com a Ahri pelo Tailscale): INTERNET entra porque o
+     Android exige essa permissão até pra abrir um socket local — é ela que
+     permite a portinha HTTP da ponte. A ponte só escuta dentro da rede
+     privada do Tailscale, só com a sessão ligada pela digital do Lucas,
+     e cada pedido vem assinado com o código de pareamento.
+     MANAGE_EXTERNAL_STORAGE ("Acesso a todos os arquivos"),
+     porque o seletor SAF bloqueia a raiz e a pasta Download (Android 11+),
+     e USE_BIOMETRIC (permissão normal, sem prompt) porque sem ela o
+     BiometricPrompt.authenticate() lança SecurityException e crasha —
+     foi o bug da v0.3 ao autorizar pastas nos Ajustes.
+     v0.6.1: FOREGROUND_SERVICE + FOREGROUND_SERVICE_DATA_SYNC +
+     POST_NOTIFICATIONS porque a ponte agora mora num serviço em
+     primeiro plano (sobrevive trocar de app/apagar a tela); a
+     notificação discreta é o trato do Android por isso, com botão
+     Desligar. POST_NOTIFICATIONS é pedida ao ligar a ponte e, se
+     negada, a ponte funciona com a notificação oculta.
+     Nenhuma outra permissão. O escopo controlado
+     (pastas autorizadas, padrão Download) é regra do app, nos Ajustes. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.lucas.arquivosdaraposa">
+
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- v0.10: tocar num .apk oferece instalar pelo instalador do
+         sistema (confirmação é dele e do Lucas, nada silencioso).
+         O Android ainda pede a chavinha "permitir desta fonte". -->
+    <uses-permission
+        android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <application
+        android:label="Arquivos da Raposa"
+        android:icon="@mipmap/ic_launcher"
+        android:allowBackup="true"
+        android:theme="@android:style/Theme.Material.NoActionBar"
+        android:requestLegacyExternalStorage="true">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustResize|stateHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- v0.10: visualizador principal — aparecer no "abrir
+                 com" de outro app (ex.: PDF no WhatsApp). Quem
+                 marca "sempre" é o Lucas; o padrão é do Android. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" android:mimeType="application/pdf" />
+                <data android:scheme="file" android:mimeType="application/pdf" />
+                <data android:scheme="content" android:mimeType="text/plain" />
+                <data android:scheme="file" android:mimeType="text/plain" />
+                <data android:scheme="content" android:mimeType="text/markdown" />
+                <data android:scheme="file" android:mimeType="text/markdown" />
+                <data android:scheme="content" android:mimeType="text/html" />
+                <data android:scheme="file" android:mimeType="text/html" />
+                <data android:scheme="content" android:mimeType="image/*" />
+                <data android:scheme="file" android:mimeType="image/*" />
+                <data android:scheme="content" android:mimeType="audio/*" />
+                <data android:scheme="file" android:mimeType="audio/*" />
+                <data android:scheme="content" android:mimeType="video/*" />
+                <data android:scheme="file" android:mimeType="video/*" />
+                <data android:scheme="content" android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
+                <data android:scheme="file" android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
+                <data android:scheme="content" android:mimeType="text/csv" />
+                <data android:scheme="file" android:mimeType="text/csv" />
+                <data android:scheme="content" android:mimeType="application/zip" />
+                <data android:scheme="file" android:mimeType="application/zip" />
+                <data android:scheme="content" android:mimeType="application/vnd.android.package-archive" />
+                <data android:scheme="file" android:mimeType="application/vnd.android.package-archive" />
+            </intent-filter>
+        </activity>
+        <!-- Serve o .apk pro instalador do sistema (content://,
+             só leitura, só dentro do armazenamento externo). -->
+        <provider
+            android:name=".ApkProvider"
+            android:authorities="com.lucas.arquivosdaraposa.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+        <service
+            android:name=".PonteService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+    </application>
+</manifest>

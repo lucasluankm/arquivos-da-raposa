@@ -1,0 +1,10 @@
+# Segredos — nunca publicar
+*.jks
+*.keystore
+keystore.properties
+.codigo-pareamento
+
+# Build e artefatos
+build/
+*.apk
+*.aab
