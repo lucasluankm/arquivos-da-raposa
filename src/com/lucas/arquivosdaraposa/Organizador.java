@@ -3,6 +3,7 @@ package com.lucas.arquivosdaraposa;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.nio.file.Files;
 import java.util.Locale;
 
 /**
@@ -64,6 +65,102 @@ public final class Organizador {
             candidato = new File(pasta, base + " (" + i + ")" + ext);
             if (!candidato.exists()) return candidato;
         }
+    }
+
+    /**
+     * Move uma PASTA inteira sem sobrescrever (v0.15, quarentena de
+     * pasta): rename quando dá — mesmo armazenamento, é instantâneo
+     * e leva ocultos e subpastas junto. Se o rename falhar, copia a
+     * árvore inteira conferindo o tamanho de cada arquivo e só então
+     * apaga a origem; cópia incompleta apaga o destino parcial e
+     * mantém o original. Link simbólico é recriado como link, sem
+     * seguir o alvo. Null = deu certo; senão o motivo curto.
+     */
+    public static String moverPasta(File origem, File destino) {
+        if (!origem.isDirectory()
+                || Files.isSymbolicLink(origem.toPath())) {
+            return "não encontrei mais a pasta";
+        }
+        if (destino.exists()) return "destino já existe, não sobrescrevo";
+        if (origem.renameTo(destino)) return null;
+        String erro = copiarArvore(origem, destino);
+        if (erro != null) {
+            apagarArvore(destino); // parcial não fica pra trás
+            return erro;
+        }
+        if (!apagarArvore(origem)) {
+            return "copiei a pasta, mas não apaguei a original";
+        }
+        return null;
+    }
+
+    /** Copia a árvore conferindo tamanho arquivo a arquivo. */
+    private static String copiarArvore(File origem, File destino) {
+        if (Files.isSymbolicLink(origem.toPath())) {
+            try {
+                Files.createSymbolicLink(destino.toPath(),
+                        Files.readSymbolicLink(origem.toPath()));
+                return null;
+            } catch (Exception e) {
+                return "erro ao copiar link simbólico";
+            }
+        }
+        if (origem.isFile()) {
+            String erro = moverArquivoCopia(origem, destino);
+            return erro;
+        }
+        if (!destino.mkdirs() && !destino.isDirectory()) {
+            return "não criei a pasta do destino";
+        }
+        File[] filhos = origem.listFiles();
+        if (filhos == null) return "pasta ilegível: " + origem.getName();
+        for (File filho : filhos) {
+            String erro = copiarArvore(filho,
+                    new File(destino, filho.getName()));
+            if (erro != null) return erro;
+        }
+        return null;
+    }
+
+    /** Copia um arquivo conferindo o tamanho, sem apagar a origem. */
+    private static String moverArquivoCopia(File origem, File destino) {
+        try {
+            FileInputStream in = new FileInputStream(origem);
+            FileOutputStream out = new FileOutputStream(destino);
+            byte[] buf = new byte[64 * 1024];
+            int lidos;
+            while ((lidos = in.read(buf)) > 0) out.write(buf, 0, lidos);
+            out.flush();
+            out.close();
+            in.close();
+            if (destino.length() != origem.length()) {
+                return "cópia incompleta, mantive o original";
+            }
+            return null;
+        } catch (Exception e) {
+            return "erro ao copiar arquivo";
+        }
+    }
+
+    /**
+     * Apaga uma árvore inteira, de dentro pra fora, sem seguir link
+     * simbólico (apaga o link, nunca o alvo). True se sumiu tudo.
+     * Só é chamado depois de cópia conferida ou com a digital do
+     * Lucas na quarentena — apagar de vez continua decisão dele.
+     */
+    public static boolean apagarArvore(File alvo) {
+        if (alvo == null || !alvo.exists()) return true;
+        if (alvo.isDirectory()
+                && !Files.isSymbolicLink(alvo.toPath())) {
+            File[] filhos = alvo.listFiles();
+            if (filhos == null) return false;
+            boolean tudo = true;
+            for (File filho : filhos) {
+                if (!apagarArvore(filho)) tudo = false;
+            }
+            if (!tudo) return false;
+        }
+        return alvo.delete();
     }
 
     /**

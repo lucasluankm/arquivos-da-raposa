@@ -14,7 +14,7 @@ import java.util.regex.Pattern;
  */
 public class Atualizacao {
 
-    public static final String VERSAO_ATUAL = "0.14";
+    public static final String VERSAO_ATUAL = "0.15";
     public static final String URL_LATEST =
             "https://api.github.com/repos/lucasluankm/"
             + "arquivos-da-raposa/releases/latest";

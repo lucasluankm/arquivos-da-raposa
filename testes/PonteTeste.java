@@ -462,6 +462,109 @@ public class PonteTeste {
                 && erros.toString().contains("revisão"),
                 "pasta-vazia de topo no lote direto recusa");
 
+        // ---- v0.15: quarentena de pasta inteira ----
+        // RetroArch recriada pelo desfazer acima; agora ganha a nand
+        // oculta do Azahar que a ponte nem lista.
+        new File(raiz, "RetroArch/saves/Azahar/Azahar/nand").mkdirs();
+        Files.write(new File(raiz,
+                "RetroArch/saves/Azahar/Azahar/nand/.nand-oculta").toPath(),
+                "nand".getBytes(StandardCharsets.UTF_8)); // 4 bytes
+        Files.write(new File(raiz, "RetroArch/visivel.txt").toPath(),
+                "oi".getBytes(StandardCharsets.UTF_8)); // 2 bytes
+        Set<String> escopoPasta = new HashSet<String>(Arrays.asList(
+                "Download", "RetroArch", "citra-emu", "DCIM"));
+        erros.clear();
+        PonteProposta.Proposta propPasta = PonteProposta.analisar(
+                "{\"titulo\":\"RetroArch inteira\",\"itens\":["
+                + "{\"acao\":\"quarentena-pasta\",\"de\":\"RetroArch\"}]}",
+                raiz, escopoPasta, erros);
+        confere(propPasta != null && erros.isEmpty()
+                && propPasta.itens.size() == 1,
+                "quarentena-pasta aceita topo com oculto dentro");
+        PonteProposta.ResumoPasta resumo = PonteProposta.resumoPasta(
+                new File(raiz, "RetroArch"));
+        confere(resumo.arquivos == 2 && resumo.tamanho == 6,
+                "resumo conta oculto junto: 2 arquivos, 6 bytes");
+        erros.clear();
+        confere(PonteProposta.analisar(
+                "{\"itens\":[{\"acao\":\"quarentena-pasta\","
+                + "\"de\":\"DCIM\"}]}",
+                raiz, escopoPasta, erros) == null
+                && erros.toString().contains("pasta do sistema"),
+                "quarentena-pasta de sistema (DCIM) recusa");
+        erros.clear();
+        confere(PonteProposta.analisar(
+                "{\"itens\":[{\"acao\":\"quarentena-pasta\","
+                + "\"de\":\"Download/velho.zip\"}]}",
+                raiz, escopoPasta, erros) == null,
+                "quarentena-pasta em arquivo recusa");
+        new File(raiz, "ForaDoEscopo").mkdirs();
+        erros.clear();
+        confere(PonteProposta.analisar(
+                "{\"itens\":[{\"acao\":\"quarentena-pasta\","
+                + "\"de\":\"ForaDoEscopo\"}]}",
+                raiz, escopoPasta, erros) == null
+                && erros.toString().contains("fora do escopo"),
+                "quarentena-pasta fora do escopo recusa");
+        erros.clear();
+        confere(PonteProposta.analisarMoverDireto(
+                "{\"itens\":[{\"acao\":\"quarentena-pasta\","
+                + "\"de\":\"RetroArch\"}]}",
+                raiz, escopoPasta, erros) == null
+                && erros.toString().contains("revisão"),
+                "quarentena-pasta no lote direto recusa");
+        erros.clear();
+        confere(PonteProposta.analisar(
+                "{\"itens\":[{\"acao\":\"quarentena-pasta\","
+                + "\"de\":\"RetroArch\"},"
+                + "{\"acao\":\"quarentena\","
+                + "\"de\":\"RetroArch/visivel.txt\"}]}",
+                raiz, escopoPasta, erros) == null
+                && erros.toString().contains("já leva ele junto"),
+                "item dentro da pasta inteira recusa na chegada");
+        // Escopo: topo que sai sai do escopo; subpasta não mexe.
+        confere(PonteProposta.tirarDoEscopoSeTopo(escopoPasta, "RetroArch")
+                && !escopoPasta.contains("RetroArch")
+                && !PonteProposta.tirarDoEscopoSeTopo(
+                        escopoPasta, "Download/PDFs")
+                && escopoPasta.contains("Download"),
+                "topo quarentenado sai do escopo, subpasta não mexe");
+        // Mover a pasta inteira pra quarentena e restaurar de volta,
+        // oculto junto, sem sobrescrever.
+        File dirQuarentena = new File(raiz, Quarentena.PASTA);
+        dirQuarentena.mkdirs();
+        File guardada = Organizador.nomeLivre(dirQuarentena, "RetroArch");
+        confere(Organizador.moverPasta(new File(raiz, "RetroArch"),
+                        guardada) == null
+                && !new File(raiz, "RetroArch").exists()
+                && new File(guardada,
+                        "saves/Azahar/Azahar/nand/.nand-oculta").isFile(),
+                "moverPasta leva a árvore inteira, oculto junto");
+        Quarentena.Registro regPasta = new Quarentena.Registro();
+        regPasta.guardado = guardada.getName();
+        regPasta.original = "RetroArch";
+        regPasta.quando = 123L;
+        regPasta.tamanho = resumo.tamanho;
+        regPasta.pasta = true;
+        Quarentena.Registro regVolta = Quarentena.decodificarLinha(
+                Quarentena.codificarLinha(regPasta));
+        confere(regVolta != null && regVolta.pasta
+                && "RetroArch".equals(regVolta.original)
+                && regVolta.tamanho == 6,
+                "metadado de pasta sobrevive à ida e volta do tsv");
+        Quarentena.Registro regAntigo = Quarentena.decodificarLinha(
+                Quarentena.codificarLinha(regPasta)
+                        .replace("\tpasta", ""));
+        confere(regAntigo != null && !regAntigo.pasta,
+                "linha antiga de arquivo (4 campos) continua lendo");
+        confere(Organizador.moverPasta(guardada,
+                        new File(raiz, "RetroArch")) == null
+                && new File(raiz, "RetroArch/visivel.txt").isFile(),
+                "restaurar devolve a pasta inteira ao lugar");
+        confere(Organizador.apagarArvore(new File(raiz, "RetroArch"))
+                && !new File(raiz, "RetroArch").exists(),
+                "apagarArvore apaga a árvore guardada (pós-digital)");
+
         // Servidor de verdade: /ping assinado via 127.0.0.1 responde 200.
         final File raizTeste = raiz;
         final Set<String> escopoTeste = escopo;

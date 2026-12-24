@@ -166,6 +166,14 @@ import java.util.Base64;
  * dois. Oculto desconhecido dentro bloqueia nomeado no erro;
  * marcador de resíduo (.nomedia/.gitkeep/.keep) sai junto.
  *
+ * v0.15: "quarentena-pasta" — a pasta inteira vai pra quarentena
+ * como um item só, ocultos e subpastas junto (a RetroArch tinha
+ * nand oculta do Azahar que a ponte nem lista). Revisar mostra
+ * quantos arquivos e o tamanho antes do sim; restaurar/desfazer
+ * devolvem a pasta ao lugar sem sobrescrever e o topo volta ao
+ * escopo; apagar de vez continua pedindo digital, agora apagando
+ * a árvore guardada inteira.
+ *
  * v0.10: visualizador principal. Intent filter ACTION_VIEW faz o app
  * aparecer no "abrir com" de PDF/texto/Markdown/HTML/imagem/áudio/
  * vídeo/Word/CSV/zip/APK vindos de outro app (ex.: anexo do
@@ -444,8 +452,9 @@ public class MainActivity extends Activity {
      * Subpasta não mexe no escopo. Chamar só depois do sucesso.
      */
     private synchronized void registrarRemocaoPastaTopo(String relativo) {
-        if (relativo == null || relativo.contains("/")) return;
-        if (escopo.remove(relativo.trim())) salvarEscopo();
+        if (PonteProposta.tirarDoEscopoSeTopo(escopo, relativo)) {
+            salvarEscopo();
+        }
     }
 
     /** Desfazer remoção de topo: a pasta volta pro escopo salvo. */
@@ -1066,6 +1075,15 @@ public class MainActivity extends Activity {
                 nome.setText("Pasta vazia: " + item.de);
                 textos.addView(texto(item.de + " → Remover",
                         11, MUTED, false));
+            } else if ("quarentena-pasta".equals(item.acao)) {
+                PonteProposta.ResumoPasta resumo =
+                        PonteProposta.resumoPasta(origem);
+                nome.setText("Pasta inteira: " + item.de + " ("
+                        + resumo.arquivos
+                        + (resumo.arquivos == 1 ? " arquivo, " : " arquivos, ")
+                        + formatarTamanho(resumo.tamanho) + ")");
+                textos.addView(texto(item.de + " → Quarentena",
+                        11, MUTED, false));
             } else {
                 String destino = "quarentena".equals(item.acao)
                         ? "Quarentena" : item.para;
@@ -1212,8 +1230,8 @@ public class MainActivity extends Activity {
                 + "só anda com seu sim nas caixinhas. Se você ligar a "
                 + "chavinha \"mover/renomear sem revisão\" (pede digital), "
                 + "mover e renomear ela faz direto, com desfazer valendo; "
-                + "quarentena e remover pasta vazia continuam revisando. "
-                + "Apagar arquivo de vez não "
+                + "quarentena, quarentena de pasta inteira e remover "
+                + "pasta vazia continuam revisando. Apagar arquivo de vez não "
                 + "existe na ponte: o máximo é a quarentena, e esvaziar "
                 + "ela pede sua digital. Com a ponte ligada aparece uma "
                 + "notificação discreta — é o trato com o Android pra "
@@ -3291,7 +3309,7 @@ public class MainActivity extends Activity {
                         }
                         continue;
                     }
-                    if (!m.destino.isFile()) {
+                    if (!m.destino.exists()) {
                         continue; // já não está lá; nada a reverter
                     }
                     File paiOrigem = m.origem.getParentFile();
@@ -3299,9 +3317,14 @@ public class MainActivity extends Activity {
                         paiOrigem.mkdirs();
                     }
                     File alvo = Organizador.nomeLivre(paiOrigem, m.origem.getName());
-                    String erro = moverArquivo(m.destino, alvo);
+                    // Pasta inteira da quarentena volta como pasta
+                    // (v0.15); arquivo volta como arquivo.
+                    String erro = m.destino.isDirectory()
+                            ? Organizador.moverPasta(m.destino, alvo)
+                            : moverArquivo(m.destino, alvo);
                     if (erro == null) {
                         revertidos++;
+                        registrarVoltaPastaTopo(alvo);
                         // Desfazer um "mandar pra quarentena" tira o
                         // registro dos metadados junto.
                         File paiDestino = m.destino.getParentFile();
@@ -3464,6 +3487,9 @@ public class MainActivity extends Activity {
                         }
                     } else if ("quarentena".equals(item.acao)) {
                         erro = mandarPraQuarentena(origem, item.de, leva, feitos);
+                    } else if ("quarentena-pasta".equals(item.acao)) {
+                        erro = mandarPastaPraQuarentena(
+                                origem, item.de, leva, feitos);
                     } else {
                         File destinoDesejado =
                                 new File(raizArmazenamento(), item.para);
@@ -3490,7 +3516,10 @@ public class MainActivity extends Activity {
                         falhas.add(item.de + " — " + erro);
                     } else {
                         itensFeitos++;
-                        if ("pasta-vazia".equals(item.acao)) {
+                        if ("pasta-vazia".equals(item.acao)
+                                || "quarentena-pasta".equals(item.acao)) {
+                            // Topo que saiu (removido ou quarentenado)
+                            // sai do escopo salvo junto.
                             registrarRemocaoPastaTopo(item.de);
                         }
                     }
@@ -3610,6 +3639,43 @@ public class MainActivity extends Activity {
         return null;
     }
 
+    /**
+     * Manda a pasta INTEIRA pra quarentena como um item só (v0.15),
+     * ocultos e subpastas junto, registrando metadados (origem,
+     * tamanho somado, marca de pasta) e o movimento pro desfazer.
+     * Null = deu certo; senão o motivo.
+     */
+    private String mandarPastaPraQuarentena(File origem,
+            String originalRelativo, String leva, List<Movimento> feitos) {
+        File dir = pastaQuarentena();
+        if (!dir.isDirectory() && !dir.mkdirs()) {
+            return "não criei a pasta da quarentena";
+        }
+        PonteProposta.ResumoPasta resumo =
+                PonteProposta.resumoPasta(origem);
+        File destino = Organizador.nomeLivre(dir, origem.getName());
+        String erro = Organizador.moverPasta(origem, destino);
+        if (erro != null) return erro;
+        Quarentena.Registro registro = new Quarentena.Registro();
+        registro.guardado = destino.getName();
+        registro.original = originalRelativo;
+        registro.quando = System.currentTimeMillis();
+        registro.tamanho = resumo.tamanho;
+        registro.pasta = true;
+        synchronized (this) {
+            List<Quarentena.Registro> registros = lerRegistrosQuarentena();
+            registros.add(registro);
+            salvarRegistrosQuarentena(registros);
+        }
+        Movimento m = new Movimento();
+        m.leva = leva;
+        m.quando = System.currentTimeMillis();
+        m.origem = origem;
+        m.destino = destino;
+        feitos.add(m);
+        return null;
+    }
+
     /** Toque longo -> Mandar pra quarentena, com confirmação antes. */
     private void confirmarQuarentenaLocal(final Item it) {
         new AlertDialog.Builder(this)
@@ -3669,7 +3735,7 @@ public class MainActivity extends Activity {
         for (Quarentena.Registro r : quarentenaItens) total += r.tamanho;
         quarentenaStatus.setText(quarentenaItens.isEmpty() ? ""
                 : quarentenaItens.size()
-                        + (quarentenaItens.size() == 1 ? " arquivo" : " arquivos")
+                        + (quarentenaItens.size() == 1 ? " item" : " itens")
                         + " · " + formatarTamanho(total));
         quarentenaVazio.setVisibility(
                 quarentenaItens.isEmpty() ? View.VISIBLE : View.GONE);
@@ -3693,7 +3759,10 @@ public class MainActivity extends Activity {
                 } else {
                     File destino = Organizador.nomeLivre(
                             pai, destinoDesejado.getName());
-                    erro = moverArquivo(guardado, destino);
+                    erro = guardado.isDirectory()
+                            ? Organizador.moverPasta(guardado, destino)
+                            : moverArquivo(guardado, destino);
+                    if (erro == null) registrarVoltaPastaTopo(destino);
                 }
                 if (erro == null) removerRegistroQuarentena(registro.guardado);
                 final String erroFinal = erro;
@@ -3746,7 +3815,9 @@ public class MainActivity extends Activity {
         new Thread(new Runnable() {
             @Override public void run() {
                 File guardado = new File(pastaQuarentena(), registro.guardado);
-                boolean apagou = !guardado.exists() || guardado.delete();
+                // Pasta guardada apaga a árvore inteira — só aqui,
+                // depois da digital do Lucas.
+                boolean apagou = Organizador.apagarArvore(guardado);
                 if (apagou) removerRegistroQuarentena(registro.guardado);
                 final boolean ok = apagou;
                 runOnUiThread(new Runnable() {
@@ -3797,7 +3868,7 @@ public class MainActivity extends Activity {
                 int apagados = 0;
                 for (Quarentena.Registro r : registros) {
                     File guardado = new File(pastaQuarentena(), r.guardado);
-                    if (!guardado.exists() || guardado.delete()) {
+                    if (Organizador.apagarArvore(guardado)) {
                         apagados++;
                         removerRegistroQuarentena(r.guardado);
                     }
@@ -4433,7 +4504,8 @@ public class MainActivity extends Activity {
             linha.setBackground(vidro());
             linha.setPadding(dp(13), dp(10), dp(13), dp(10));
 
-            TextView nome = texto(registro.nomeOriginal(), 13.5f, BRANCO, true);
+            TextView nome = texto((registro.pasta ? "Pasta inteira: " : "")
+                    + registro.nomeOriginal(), 13.5f, BRANCO, true);
             nome.setSingleLine(true);
             nome.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
             linha.addView(nome);

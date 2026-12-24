@@ -211,7 +211,7 @@ public final class PonteSessao {
                         (ateMs - System.currentTimeMillis()) / 1000L);
             }
 
-            @Override public String versao() { return "0.14"; }
+            @Override public String versao() { return "0.15"; }
 
             @Override public boolean moverDiretoLigado() {
                 return PonteSessao.moverDiretoLigado();

@@ -8,7 +8,43 @@ brancas, máscara oficial, cartões de vidro).
 Este README explica os conceitos de cada fatia, porque a ideia é aprender
 junto, não só usar.
 
-## v0.14 — apagar a casca inteira (esta)
+## v0.15 — quarentena de pasta inteira (esta)
+
+A RetroArch não saiu na v0.14: dentro dela moravam 10 arquivos
+ocultos de nand do Azahar. A ponte nem lista oculto, então não dava
+pra quarentenar arquivo a arquivo — e pasta com arquivo dentro não
+é pasta vazia. O Lucas pediu apagar tudo do RetroArch; faltava a
+ferramenta certa.
+
+Nova ação de proposta revisada, **"quarentena-pasta"**
+(`{"acao":"quarentena-pasta","de":"RetroArch"}`; no cliente da Ahri,
+`ponte.py quarentena-pasta "RetroArch"`):
+
+- **A pasta inteira vai como um item só**, com subpastas e ocultos
+  junto, pra mesma quarentena de sempre. Os metadados guardam a
+  origem e a marca de pasta (5º campo no `quarentena.tsv`; linha
+  antiga de arquivo continua lendo igual).
+- **Revisar mostra o tamanho do sim**: "Pasta inteira: RetroArch
+  (N arquivos, X KB) → Quarentena", com caixinha, contando os
+  ocultos. Proposta não é ordem, como sempre.
+- **Proteções iguais às da pasta-vazia**: nunca pasta do sistema
+  (Android, DCIM, Download e cia.), nunca oculta nem a própria
+  quarentena, dentro do escopo, revalida na execução, e o lote
+  direto `/mover` recusa — pasta inteira também revisa. Item dentro
+  de uma pasta que a mesma proposta já leva é recusado na chegada.
+- **Escopo acompanha**: pasta de topo quarentenada sai do escopo
+  salvo; restaurar ou desfazer devolve a pasta ao lugar (sem
+  sobrescrever — colisão ganha sufixo) e o topo volta ao escopo.
+- **Apagar de vez continua digital**: na aba Quarentena, apagar uma
+  pasta guardada apaga a árvore inteira — só depois da digital do
+  Lucas, nunca pela ponte.
+
+Por baixo: `Organizador.moverPasta` faz rename quando dá (mesmo
+armazenamento, instantâneo, leva tudo junto); se falhar, copia a
+árvore conferindo o tamanho de cada arquivo e só então apaga a
+origem. Link simbólico é recriado como link, sem seguir o alvo.
+
+## v0.14 — apagar a casca inteira
 
 Pedido do Lucas: apagar as pastas **RetroArch** e **citra-emu**
 inteiras. As duas viraram casca — citra-emu vazia na raiz, RetroArch

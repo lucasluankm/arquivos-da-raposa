@@ -19,12 +19,13 @@ public final class Quarentena {
 
     private Quarentena() { }
 
-    /** Um arquivo guardado na quarentena. */
+    /** Um arquivo — ou pasta inteira (v0.15) — na quarentena. */
     public static class Registro {
         public String guardado;  // nome dentro da pasta de quarentena
         public String original;  // caminho relativo de onde veio
         public long quando;      // epoch ms
         public long tamanho;
+        public boolean pasta;    // v0.15: pasta inteira, com tudo dentro
 
         /** O nome que o arquivo tinha (último pedaço do caminho). */
         public String nomeOriginal() {
@@ -39,24 +40,31 @@ public final class Quarentena {
         }
     }
 
-    /** Uma linha do quarentena.tsv. */
+    /**
+     * Uma linha do quarentena.tsv. Pasta inteira ganha um 5º campo
+     * "pasta"; linha antiga de arquivo (4 campos) continua lendo
+     * igual — metadado velho não quebra com a v0.15.
+     */
     public static String codificarLinha(Registro r) {
-        return PonteProposta.codificar(r.guardado) + "\t"
+        String linha = PonteProposta.codificar(r.guardado) + "\t"
                 + PonteProposta.codificar(r.original) + "\t"
                 + r.quando + "\t" + r.tamanho;
+        return r.pasta ? linha + "\tpasta" : linha;
     }
 
     /** Volta de uma linha. Null se a linha estiver quebrada. */
     public static Registro decodificarLinha(String linha) {
         if (linha == null) return null;
         String[] partes = linha.split("\t", -1);
-        if (partes.length != 4) return null;
+        if (partes.length != 4 && partes.length != 5) return null;
         try {
             Registro r = new Registro();
             r.guardado = PonteProposta.decodificar(partes[0]);
             r.original = PonteProposta.decodificar(partes[1]);
             r.quando = Long.parseLong(partes[2].trim());
             r.tamanho = Long.parseLong(partes[3].trim());
+            r.pasta = partes.length == 5
+                    && partes[4].trim().equals("pasta");
             if (r.guardado.isEmpty() || r.original.isEmpty()) return null;
             return r;
         } catch (Exception e) {

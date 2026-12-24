@@ -26,7 +26,8 @@ import java.util.Set;
  *   {"titulo":"...","itens":[
  *     {"acao":"mover","de":"Download/x.apk","para":"Download/APKs/x.apk"},
  *     {"acao":"quarentena","de":"Download/velho.zip"},
- *     {"acao":"pasta-vazia","de":"Download/CamScanner"}]}
+ *     {"acao":"pasta-vazia","de":"Download/CamScanner"},
+ *     {"acao":"quarentena-pasta","de":"RetroArch"}]}
  * Não existe ação de apagar arquivo: quarentena é o máximo que a
  * ponte pede pra arquivo. Pasta VAZIA de verdade (nenhum arquivo em
  * toda a subárvore) pode ser removida — mas só por proposta
@@ -34,6 +35,16 @@ import java.util.Set;
  * aprovado pelo Lucas). v0.14: pasta de TOPO do escopo também pode
  * (RetroArch, citra-emu), desde que não seja pasta do sistema; ao
  * remover, ela sai do escopo salvo, e o desfazer devolve os dois.
+ *
+ * v0.15: "quarentena-pasta" manda a pasta INTEIRA pra quarentena como
+ * um item só — com subpastas e ocultos dentro (a RetroArch guardava
+ * arquivos de nand do Azahar que a ponte nem lista, então não dava
+ * pra quarentenar arquivo a arquivo nem remover como vazia). Mesmas
+ * proteções da pasta-vazia: nunca pasta do sistema, oculta ou a
+ * própria quarentena, dentro do escopo, revalida na execução, e o
+ * lote direto recusa — pasta inteira também revisa. Restaurar e
+ * desfazer devolvem a pasta ao lugar, sem sobrescrever; apagar de
+ * vez continua só o Lucas com digital.
  *
  * v0.7 (regra nova do Lucas): mover/renomear a Ahri faz DIRETO
  * (POST /mover), sem revisão — mas só com a chavinha dos Ajustes
@@ -51,7 +62,7 @@ public final class PonteProposta {
 
     /** Um item da proposta: mover, quarentena ou remover pasta vazia. */
     public static class Item {
-        public String acao;   // "mover" | "quarentena" | "pasta-vazia"
+        public String acao;   // "mover" | "quarentena" | "pasta-vazia" | "quarentena-pasta"
         public String de;     // relativo à raiz, ex.: "Download/x.apk"
         public String para;   // só no mover
         public boolean marcado = true;
@@ -151,6 +162,12 @@ public final class PonteProposta {
                             + "revisão do Lucas");
                     continue;
                 }
+                if ("quarentena-pasta".equals(item.acao)) {
+                    erros.add(rotulo + "quarentena de pasta inteira não "
+                            + "anda direto: ela continua passando pela "
+                            + "revisão do Lucas");
+                    continue;
+                }
             }
             if (item.de != null && !origensVistas.add(item.de)) {
                 erros.add(rotulo + "origem repetida na proposta: " + item.de);
@@ -168,16 +185,18 @@ public final class PonteProposta {
             }
             proposta.itens.add(item);
         }
-        // Pasta vazia dentro de outra pasta vazia da mesma proposta:
-        // remover a de fora já leva a de dentro — item redundante só
-        // geraria falha na execução, então recusa já na chegada.
+        // Item dentro de pasta que a mesma proposta remove ou manda
+        // inteira pra quarentena: a de fora já leva o de dentro —
+        // item redundante só geraria falha na execução, então recusa
+        // já na chegada (v0.9 pasta-vazia; v0.15 quarentena-pasta).
         for (Item a : proposta.itens) {
-            if (!"pasta-vazia".equals(a.acao)) continue;
+            if (!"pasta-vazia".equals(a.acao)
+                    && !"quarentena-pasta".equals(a.acao)) continue;
             for (Item b : proposta.itens) {
-                if (a != b && "pasta-vazia".equals(b.acao)
-                        && b.de.startsWith(a.de + "/")) {
-                    erros.add("pasta vazia dentro de outra da proposta: "
-                            + b.de + " (a de fora já leva ela junto)");
+                if (a != b && b.de.startsWith(a.de + "/")) {
+                    erros.add("item dentro de pasta da proposta: "
+                            + b.de + " (a pasta " + a.de
+                            + " já leva ele junto)");
                 }
             }
         }
@@ -196,9 +215,11 @@ public final class PonteProposta {
         if (item == null || item.acao == null
                 || (!item.acao.equals("mover")
                         && !item.acao.equals("quarentena")
-                        && !item.acao.equals("pasta-vazia"))) {
-            return "ação desconhecida (só \"mover\", \"quarentena\" ou "
-                    + "\"pasta-vazia\"; apagar arquivo não existe na ponte)";
+                        && !item.acao.equals("pasta-vazia")
+                        && !item.acao.equals("quarentena-pasta"))) {
+            return "ação desconhecida (só \"mover\", \"quarentena\", "
+                    + "\"pasta-vazia\" ou \"quarentena-pasta\"; apagar "
+                    + "arquivo não existe na ponte)";
         }
         if (item.de == null || item.de.trim().isEmpty()) {
             return "falta o \"de\"";
@@ -216,6 +237,9 @@ public final class PonteProposta {
 
         if (item.acao.equals("pasta-vazia")) {
             return validarPastaVazia(origem, raiz, item.de);
+        }
+        if (item.acao.equals("quarentena-pasta")) {
+            return validarQuarentenaPasta(origem, raiz, item.de);
         }
         if (!origem.isFile()) return "origem não é um arquivo que existe: " + item.de;
 
@@ -340,6 +364,69 @@ public final class PonteProposta {
     }
 
     /**
+     * Valida o alvo de um item quarentena-pasta já resolvido no
+     * escopo (v0.15): pasta de verdade, nunca link simbólico, nunca
+     * pasta do sistema no topo — as mesmas proteções da pasta-vazia,
+     * menos a exigência de estar vazia (o ponto é levar tudo junto,
+     * ocultos incluídos). Oculta/quarentena já são barradas pelo
+     * segmento oculto e pelo resolver de escopo.
+     */
+    static String validarQuarentenaPasta(File pasta, File raiz, String de) {
+        if (java.nio.file.Files.isSymbolicLink(pasta.toPath())) {
+            return "link simbólico não vai pra quarentena como pasta: " + de;
+        }
+        if (!pasta.isDirectory()) {
+            return "não é uma pasta que existe: " + de;
+        }
+        try {
+            String raizCanon = raiz.getCanonicalPath();
+            String alvoCanon = pasta.getCanonicalPath();
+            if (!alvoCanon.startsWith(raizCanon + File.separator)) {
+                return "pasta fora da raiz: " + de;
+            }
+            String dentro = alvoCanon.substring(raizCanon.length() + 1);
+            if (!dentro.contains(File.separator)
+                    && pastaDoSistema(dentro)) {
+                return "pasta do sistema não vai pra quarentena "
+                        + "inteira por proposta: " + de;
+            }
+        } catch (IOException e) {
+            return "não consegui resolver a pasta: " + de;
+        }
+        return null;
+    }
+
+    /** Quantos arquivos e quantos bytes moram numa pasta, ocultos junto. */
+    public static class ResumoPasta {
+        public int arquivos = 0;
+        public long tamanho = 0;
+    }
+
+    /**
+     * Conta arquivos e tamanho da subárvore inteira, incluindo
+     * ocultos — pro Revisar mostrar "Pasta inteira: RetroArch
+     * (N arquivos, X KB)" antes do sim. Link simbólico conta como
+     * um arquivo e não é seguido (o alvo dele não é nosso).
+     */
+    public static ResumoPasta resumoPasta(File pasta) {
+        ResumoPasta resumo = new ResumoPasta();
+        resumir(pasta, resumo);
+        return resumo;
+    }
+
+    private static void resumir(File alvo, ResumoPasta resumo) {
+        if (java.nio.file.Files.isSymbolicLink(alvo.toPath())
+                || alvo.isFile()) {
+            resumo.arquivos++;
+            resumo.tamanho += Math.max(0, alvo.length());
+            return;
+        }
+        File[] filhos = alvo.listFiles();
+        if (filhos == null) return; // ilegível: conta o que deu pra ver
+        for (File filho : filhos) resumir(filho, resumo);
+    }
+
+    /**
      * Junta o que impede a remoção, com caminho relativo (só o nome,
      * nunca o conteúdo): arquivo visível, arquivo/pasta oculta
      * desconhecida e link simbólico. Marcador de resíduo conhecido
@@ -450,9 +537,21 @@ public final class PonteProposta {
         }
         // Pasta de topo removida sai do escopo: não faz sentido a
         // Ahri continuar autorizada numa pasta que não existe mais.
-        String de = item.de.trim();
-        if (!de.contains("/")) escopo.remove(de);
+        tirarDoEscopoSeTopo(escopo, item.de);
         return null;
+    }
+
+    /**
+     * Pasta de topo que saiu (removida ou quarentenada inteira) sai
+     * do escopo autorizado; subpasta não mexe no escopo. True se
+     * tirou — quem chama persiste o escopo salvo.
+     */
+    public static boolean tirarDoEscopoSeTopo(Set<String> escopo,
+                                              String de) {
+        if (escopo == null || de == null) return false;
+        String limpo = de.trim();
+        if (limpo.contains("/")) return false;
+        return escopo.remove(limpo);
     }
 
     /** Desfazer: recria a estrutura de pastas vazias removida. */

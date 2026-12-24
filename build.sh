@@ -11,7 +11,7 @@ ANDROID_SDK="${ANDROID_SDK:-$HOME/workspace/tools/android-sdk}"
 BT="$ANDROID_SDK/build-tools/34.0.0"
 ANDROID_JAR="$ANDROID_SDK/platforms/android-34/android.jar"
 OUT_DIR="${OUT_DIR:-$HOME/workspace/your_files/arquivos-da-raposa}"
-APK="$OUT_DIR/ArquivosDaRaposa-v0.14.apk"
+APK="$OUT_DIR/ArquivosDaRaposa-v0.15.apk"
 
 export JAVA_HOME
 export PATH="$JAVA_HOME/bin:$PATH"
@@ -29,7 +29,7 @@ echo "== aapt2 compile/link =="
   -I "$ANDROID_JAR" \
   --manifest AndroidManifest.xml \
   --min-sdk-version 26 --target-sdk-version 34 \
-  --version-code 18 --version-name 0.14 \
+  --version-code 19 --version-name 0.15 \
   --java build/gen \
   -o build/unsigned.apk \
   build/compiled/res.zip
